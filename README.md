@@ -28,7 +28,7 @@ The existing SDK charges 50 XRGE for a creator-only collection and 5 XRGE per pu
 
 ## Manual workflow
 
-Configure a funded identity first, or fund the generated identity after init. `qpo status` prints its PUBLIC key. Default owner alias is `test`; default repository name is the lowercase directory name.
+On a testnet, `qpo init --fund` initializes the repository and requests faucet XRGE for the local identity in one step; `qpo fund` does the same later, before init, or outside a repository. The faucet request is signed locally, is skipped when the identity already holds the 55 XRGE a first push costs, and depends on the configured node offering a faucet. On other networks, transfer funds to the generated identity instead. `qpo status` prints its PUBLIC key. A push from an identity with a zero balance now fails before anything is uploaded or submitted. Default owner alias is `test`; default repository name is the lowercase directory name.
 
 ```sh
 mkdir qpository-demo
@@ -37,7 +37,7 @@ git init
 echo "hello qpository" > hello.txt
 git add .
 git commit -m "initial commit"
-qpo init
+qpo init --fund
 qpo push
 ```
 

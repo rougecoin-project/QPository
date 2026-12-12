@@ -6,7 +6,7 @@ Today's scope: public repositories published with the local CLI, browsed and ver
 
 1. Install Node 22+ and Git, run npm ci, and install the CLI with npm link.
 2. Configure a funded RougeChain testnet identity, expected network and writable storage. Use file CAS for a single publisher, or HTTPS HTTP CAS for shared writes.
-3. Inside a committed Git repository, run qpo init.
+3. Inside a committed Git repository, run qpo init --fund on a testnet (or qpo init, then fund the identity yourself).
 4. Run qpo push --web /absolute/path/QPository/website/dist.
 5. Build and deploy the website. This remains a separate deployment step; the CLI does not possess hosting credentials.
 

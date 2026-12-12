@@ -27,6 +27,14 @@ export class Chain {
     }
     const again=await this.collection(key,id); check(again.minted===c.minted,'Chain changed during verification; retry'); return records;
   }
+  async balance(key) { await this.health(); const b=Number((await this.sdk.getBalance(key)).balance); check(Number.isFinite(b) && b>=0,'Invalid RougeChain balance response'); return b; }
+  // Testnet-only: the node decides whether a faucet exists. The request is signed locally; no key leaves the machine.
+  async faucet(wallet,needed) {
+    const before=await this.balance(wallet.publicKey); if(before>=needed) return {requested:false,balance:before};
+    let r; try { r=await this.sdk.faucet(wallet); } catch(e) { throw new Error(`Faucet unavailable on this node: ${e.message}`); }
+    check(r.success,`Faucet rejected: ${r.error}`);
+    return {requested:true,balance:await this.wait(async()=>{ const now=await this.balance(wallet.publicKey); return now>before ? now : null; })};
+  }
   async wait(fn) {
     const deadline=Date.now()+Number(process.env.QPO_CONFIRM_TIMEOUT_MS || 60000); let last;
     do { try { const result=await fn(); if(result) return result; } catch(e) { last=e; }

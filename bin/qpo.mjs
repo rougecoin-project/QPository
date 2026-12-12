@@ -1,11 +1,22 @@
 #!/usr/bin/env node
 import { loginSign } from '../src/login.mjs';
-import { init, push, clone, verify, status } from '../src/qpo.mjs';
+import { init, push, clone, verify, status, fund } from '../src/qpo.mjs';
 import { webExport } from '../src/web-export.mjs';
 const [command,...args]=process.argv.slice(2);
+function funded(f) {
+  console.log(`${f.requested ? 'Testnet faucet funded identity' : 'Identity already funded'} ${f.fingerprint}: ${f.balance} XRGE on ${f.chainId}`);
+  if(f.balance<f.needed) console.log(`A first push needs about ${f.needed} XRGE; run qpo fund again later or transfer the difference.`);
+}
 try {
   if(command==='login-sign' && args.length===1) console.log(JSON.stringify(await loginSign(args[0])));
-  else if(command==='init' && !args.length) { const c=await init(); console.log(`Initialized rouge://${c.owner}/${c.repository}\nLocal ML-DSA-65 identity stored outside Git`); }
+  else if(command==='init' && (!args.length || (args.length===1 && args[0]==='--fund'))) {
+    const c=await init(); console.log(`Initialized rouge://${c.owner}/${c.repository}\nLocal ML-DSA-65 identity stored outside Git`);
+    if(args.length) {
+      try { funded(await fund()); }
+      catch(e) { console.error(`QPository: Repository initialized, but funding failed: ${e.message}\nRetry qpo fund; do not run qpo init again.`); process.exitCode=1; }
+    } else console.log('Next: qpo fund requests testnet XRGE for this identity, then qpo push publishes.');
+  }
+  else if(command==='fund' && !args.length) funded(await fund());
   else if(command==='push' && (!args.length || (args.length===2 && args[0]==='--web' && args[1]))) {
     const c=await push(); console.log(`RougeChain proof: ${c.proof}\nEnvelope: ${c.envelopeCid}`);
     const destination=args[1] || process.env.QPO_WEB_DIST;
@@ -18,5 +29,5 @@ try {
   else if(command==='verify' && !args.length) { const report=await verify(); console.log(`✓ Repository content verified\n✓ ML-DSA-65 signature valid\n✓ RougeChain proof confirmed\nProof: ${report.proof}\nChain confirmation: configured node canonical state (trusted-node mode)`); }
   else if(command==='web-export' && args.length===1) { const result=await webExport(args[0]); console.log('Published snapshot exported: '+result.uri+' to '+result.destination); }
   else if(command==='status' && !args.length) console.log(JSON.stringify(await status(),null,2));
-  else { console.log('Usage: qpo init | push [--web <website-dist>] | clone rouge://owner/repository [directory] | verify | status | web-export <website-dist>'); process.exitCode=command ? 1 : 0; }
+  else { console.log('Usage: qpo init [--fund] | fund | push [--web <website-dist>] | clone rouge://owner/repository [directory] | verify | status | web-export <website-dist>'); process.exitCode=command ? 1 : 0; }
 } catch(e) { console.error(`QPository: ${e.message}`); process.exitCode=1; }

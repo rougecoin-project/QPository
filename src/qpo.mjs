@@ -47,6 +47,15 @@ export async function init(cwd=process.cwd()) {
   const cfg={version:1,owner,repository,publicKey:w.publicKey,repositoryId:repositoryId(w.publicKey,repository),api:s.api,chainId:s.chainId,storage:s.storage,sequence:0,envelopeCid:null,proof:null,pending:null};
   await saveJson(r.state,cfg,true); return cfg;
 }
+// Existing SDK fees: 50 XRGE for the creator-only collection plus 5 XRGE per push.
+export const FIRST_PUSH_COST=55;
+export async function fund(cwd=process.cwd()) {
+  const s=settings(); let cfg={};
+  try { cfg=await readJson(repo(cwd).state); } catch { /* funding also works before init or outside a repository */ }
+  const api=process.env.QPO_API || cfg.api || s.api,chainId=process.env.QPO_CHAIN_ID || cfg.chainId || s.chainId;
+  const wallet=await identity(s),result=await new Chain(api,chainId).faucet(wallet,FIRST_PUSH_COST);
+  return {...result,needed:FIRST_PUSH_COST,fingerprint:fingerprint(wallet.publicKey),api,chainId};
+}
 async function context(cwd) {
   const r=repo(cwd),cfg=await readJson(r.state); check(cfg.version===1,'Incompatible local QPository state');
   const s=settings(); const key=await expected(s,cfg.owner); check(key===cfg.publicKey && cfg.repositoryId===repositoryId(key,cfg.repository),'Local signer identity mismatch');
@@ -69,6 +78,9 @@ export async function push(cwd=process.cwd()) {
       Object.assign(cfg,{sequence:last.envelope.manifest.sequence,envelopeCid:last.envelopeCid,proof:last.proof,pending:null}); await saveJson(r.state,cfg); return cfg;
     }
     check(!cfg.pending,'Previous push has an uncertain outcome; do not resubmit until its on-chain record is reconciled (see README)');
+    // Fail before uploading when the identity is certainly unfunded; nodes without a balance route are not blocked.
+    let balance=null; try { balance=await chain.balance(cfg.publicKey); } catch { /* balance preflight is advisory */ }
+    check(balance!==0,'Identity has no XRGE to pay for the push; run qpo fund on a testnet or transfer funds to the public key shown by qpo status');
     const bundleCid=await storage.put(await bundle(r.root,commit));
     check(head(r.root)===commit,'HEAD changed during packaging'); clean(r.root);
     const manifest={protocol:'qpository',version:1,repository_id:cfg.repositoryId,owner:cfg.owner,repository:cfg.repository,owner_public_key:cfg.publicKey,chain_id:cfg.chainId,head:commit,root,bundle_cid:bundleCid,timestamp:new Date().toISOString(),sequence:records.length+1,previous:last?.envelopeCid || null};

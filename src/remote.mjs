@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { canonical, check, refName, repositoryId, signPush } from './protocol.mjs';
-import { git, rootHash, bundleRefs } from './git.mjs';
+import { git, rootHash, bundleRefs, checkRefsBundle } from './git.mjs';
 import { storageFrom } from './storage.mjs';
 import { settings, identity, pin, expected, readJson, saveJson, latestPush, recordPush } from './qpo.mjs';
 const LOCATION=['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_PREFIX','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_NAMESPACE'];
@@ -41,8 +41,8 @@ export async function helper(url,{input=process.stdin,output=process.stdout,log=
     const m=remote.manifest,dir=await mkdtemp(join(tmpdir(),'qpo-fetch-'));
     try {
       const path=join(dir,'refs.bundle'); await writeFile(path,await storage.get(m.bundle_cid));
-      git(gitDir,['-c','transfer.fsckObjects=true','bundle','unbundle',path]);
-      check(rootHash(gitDir,[...new Set(m.refs.map(r=>r.oid))])===m.root,'Fetched objects do not match the signed repository root');
+      await checkRefsBundle(path,[...new Set(m.refs.map(r=>r.oid))],m.root);
+      git(gitDir,['bundle','unbundle',path]);
     } finally { await rm(dir,{recursive:true,force:true}); }
     await say('\n');
   }

@@ -60,6 +60,16 @@ export async function bundleRefs(gitDir,refs,defaultBranch) {
     const path=join(dir,'refs.bundle'); git(dir,['bundle','create',path,'--all']); return await readFile(path);
   } finally { await rm(dir,{recursive:true,force:true}); }
 }
+// Verifies a fetched bundle in a scratch repository, so nothing unverified enters the user's object store
+// and the check does not depend on the destination's own refs (git clone leaves HEAD as a placeholder until it finishes).
+export async function checkRefsBundle(path,tips,root) {
+  const dir=await mkdtemp(join(tmpdir(),'qpo-check-'));
+  try {
+    git(dir,['init','--bare',...(tips[0].length===64?['--object-format=sha256']:[])]);
+    git(dir,['bundle','verify',path]); git(dir,['-c','transfer.fsckObjects=true','bundle','unbundle',path]);
+    check(rootHash(dir,tips)===root,'Fetched objects do not match the signed repository root');
+  } finally { await rm(dir,{recursive:true,force:true}); }
+}
 export async function bundle(cwd,commit) {
   const dir=await mkdtemp(join(tmpdir(),'qpo-bundle-'));
   try { const path=join(dir,'repo.bundle'); check(head(cwd)===commit,'HEAD changed before packaging'); git(cwd,['bundle','create',path,'HEAD']); return await readFile(path); } finally { await rm(dir,{recursive:true,force:true}); }

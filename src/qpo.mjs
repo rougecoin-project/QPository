@@ -3,10 +3,10 @@ import { resolve, join, basename } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Wallet } from '@rougechain/sdk';
-import { canonical, check, name, keyHex, repositoryId, signManifest, verifyEnvelope, fingerprint } from './protocol.mjs';
+import { canonical, check, name, keyHex, hash, repositoryId, signManifest, verifyEnvelope, verifyPush, fingerprint } from './protocol.mjs';
 import { storageFrom } from './storage.mjs';
 import { Chain } from './chain.mjs';
-import { repo, optionalConfig, head, clean, rootHash, bundle, checkBundle, checkoutBundle } from './git.mjs';
+import { git, repo, optionalConfig, head, clean, rootHash, bundle, checkBundle, checkoutBundle } from './git.mjs';
 export async function readJson(path) { return JSON.parse((await readFile(path,'utf8')).replace(/^\uFEFF/,'')); }
 export async function saveJson(path,value,exclusive=false) {
   await mkdir(resolve(path,'..'),{recursive:true,mode:0o700});
@@ -16,7 +16,7 @@ export async function saveJson(path,value,exclusive=false) {
 export function settings() {
   return {home:resolve(process.env.QPO_HOME || join(homedir(),'.qpository')),api:process.env.QPO_API || 'https://testnet.rougechain.io/api',chainId:process.env.QPO_CHAIN_ID || 'rougechain-devnet-1',storage:process.env.QPO_STORAGE || resolve(process.env.QPO_HOME || join(homedir(),'.qpository'),'objects')};
 }
-async function identity(s) {
+export async function identity(s) {
   const path=process.env.QPO_KEY_FILE || join(s.home,'identity.json');
   let w;
   try { w=await readJson(path); } catch(e) { if(e.code!=='ENOENT' || process.env.QPO_KEY_FILE) throw e; w=Wallet.generateRandom().toJSON(); await mkdir(s.home,{recursive:true,mode:0o700});
@@ -28,12 +28,12 @@ async function identity(s) {
     await saveJson(path,w,true); }
   keyHex(w.publicKey); keyHex(w.privateKey,4032); check(Wallet.fromKeys(w.publicKey,w.privateKey).verify(),'Invalid local identity'); return w;
 }
-async function pin(s,owner,key) {
+export async function pin(s,owner,key) {
   const path=join(s.home,'owners',`${name(owner)}.json`);
   try { const old=await readJson(path); check(old.publicKey===key,'Owner alias already pinned to another signer'); }
   catch(e) { if(e.code!=='ENOENT') throw e; await saveJson(path,{publicKey:key},true); }
 }
-async function expected(s,owner) {
+export async function expected(s,owner) {
   const supplied=process.env.QPO_OWNER_KEY; let pinned;
   try { pinned=(await readJson(join(s.home,'owners',`${name(owner)}.json`))).publicKey; } catch(e) { if(e.code!=='ENOENT') throw e; }
   check(supplied || pinned,'Unknown signer: set QPO_OWNER_KEY to the expected full ML-DSA public key');
@@ -66,24 +66,24 @@ async function history(ctx) {
   const {cfg,storage,chain}=ctx; const records=await chain.history(cfg.publicKey,cfg.repositoryId,cfg.owner,cfg.repository,storage,cfg.sequence);
   if(cfg.sequence>0) check(records[cfg.sequence-1]?.envelopeCid===cfg.envelopeCid,'RougeChain proof checkpoint mismatch'); return records;
 }
-export async function push(cwd=process.cwd()) {
+// Shared anchoring path: plan() describes the commit to prove; everything after it is identical for push and anchor.
+async function publish(cwd,plan) {
   const ctx=await context(cwd),{r,cfg,s,storage,chain}=ctx;
   // A local exclusive lock prevents duplicate submissions by this repository.
   const lock=`${r.state}.lock`; await writeFile(lock,'push',{flag:'wx',mode:0o600});
   try {
-    clean(r.root); const commit=head(r.root),root=rootHash(r.root,commit),records=await history(ctx),last=records.at(-1);
+    const records=await history(ctx),last=records.at(-1),p=await plan(ctx,last);
     const wallet=await identity(s); check(wallet.publicKey===cfg.publicKey,'Local private key does not match repository owner');
     // Recover a successfully mined push whose local state update was interrupted.
-    if(last && last.envelope.manifest.head===commit && last.envelope.manifest.root===root) {
+    if(last && p.same(last.envelope.manifest)) {
       Object.assign(cfg,{sequence:last.envelope.manifest.sequence,envelopeCid:last.envelopeCid,proof:last.proof,pending:null}); await saveJson(r.state,cfg); return cfg;
     }
     check(!cfg.pending,'Previous push has an uncertain outcome; do not resubmit until its on-chain record is reconciled (see README)');
     // Fail before uploading when the identity is certainly unfunded; nodes without a balance route are not blocked.
     let balance=null; try { balance=await chain.balance(cfg.publicKey); } catch { /* balance preflight is advisory */ }
     check(balance!==0,'Identity has no XRGE to pay for the push; run qpo fund on a testnet or transfer funds to the public key shown by qpo status');
-    const bundleCid=await storage.put(await bundle(r.root,commit));
-    check(head(r.root)===commit,'HEAD changed during packaging'); clean(r.root);
-    const manifest={protocol:'qpository',version:1,repository_id:cfg.repositoryId,owner:cfg.owner,repository:cfg.repository,owner_public_key:cfg.publicKey,chain_id:cfg.chainId,head:commit,root,bundle_cid:bundleCid,timestamp:new Date().toISOString(),sequence:records.length+1,previous:last?.envelopeCid || null};
+    const bundleCid=await p.bundle();
+    const manifest={protocol:'qpository',version:p.push ? 2 : 1,repository_id:cfg.repositoryId,owner:cfg.owner,repository:cfg.repository,owner_public_key:cfg.publicKey,chain_id:cfg.chainId,head:p.head,root:p.root,bundle_cid:bundleCid,timestamp:new Date().toISOString(),sequence:records.length+1,previous:last?.envelopeCid || null,...(p.push ? {push:p.push} : {})};
     const envelopeCid=await storage.put(canonical(signManifest(manifest,wallet)));
     cfg.pending=envelopeCid; await saveJson(r.state,cfg);
     const proof=await chain.anchor(wallet,cfg.repositoryId,envelopeCid,manifest.sequence,manifest);
@@ -91,6 +91,51 @@ export async function push(cwd=process.cwd()) {
     check(confirmed.at(-1)?.envelopeCid===envelopeCid,'Push superseded during confirmation');
     Object.assign(cfg,{sequence:manifest.sequence,envelopeCid,proof,pending:null}); await saveJson(r.state,cfg); return cfg;
   } finally { await rm(lock,{force:true}); }
+}
+export function push(cwd=process.cwd()) {
+  return publish(cwd,async({r,storage})=>{
+    clean(r.root); const commit=head(r.root),root=rootHash(r.root,commit);
+    return {head:commit,root,same:m=>m.head===commit && m.root===root,bundle:async()=>{ const id=await storage.put(await bundle(r.root,commit)); check(head(r.root)===commit,'HEAD changed during packaging'); clean(r.root); return id; }};
+  });
+}
+// Latest signed push for a repository. The storage pointer is an untrusted hint: the record must carry the owner's signature
+// and must extend, link by link, the newest record this machine has already seen.
+export async function latestPush(s,storage,key,id,owner,repository,chainId) {
+  const path=join(s.home,'pushes',`${hash(id)}.json`); let seen=null;
+  try { seen=await readJson(path); } catch(e) { if(e.code!=='ENOENT') throw e; }
+  const top=await storage.getHead(id);
+  if(!top) { check(!seen,'Signed push log rollback: storage no longer lists pushes this machine has seen'); return null; }
+  const load=async c=>{ const e=verifyPush(await storage.get(c),key),m=e.manifest; check(m.repository_id===id && m.owner===owner && m.repository===repository && m.chain_id===chainId,'Replayed or incompatible signed push'); return e; };
+  const envelope=await load(top);
+  if(seen) await extendsPush(load,envelope.manifest,top,seen.sequence,seen.cid,'Signed push log was rolled back or rewritten after this machine saw it');
+  if(!seen || envelope.manifest.sequence>seen.sequence) await saveJson(path,{sequence:envelope.manifest.sequence,cid:top});
+  return {cid:top,envelope,manifest:envelope.manifest,load};
+}
+async function extendsPush(load,m,at,sequence,expectedCid,message) {
+  check(m.sequence>=sequence && m.sequence-sequence<=10000,message);
+  while(m.sequence>sequence) { const previous=(await load(m.previous)).manifest; check(previous.sequence===m.sequence-1 && previous.timestamp<=m.timestamp,'Broken signed push chain'); at=m.previous; m=previous; }
+  check(at===expectedCid,message);
+}
+export function recordPush(s,id,sequence,cid) { return saveJson(join(s.home,'pushes',`${hash(id)}.json`),{sequence,cid}); }
+// The anchor of a version 2 proof must describe the default branch of the signed push it names.
+async function anchoredPush(storage,m,key) {
+  const pm=verifyPush(await storage.get(m.push),key).manifest;
+  check(pm.repository_id===m.repository_id && pm.chain_id===m.chain_id && pm.bundle_cid===m.bundle_cid && pm.head && pm.refs.find(x=>x.name===pm.head).oid===m.head,'Anchored signed push does not match the proof'); return pm;
+}
+// Anchors the latest signed push: one RougeChain record covers every push since the previous anchor.
+export async function anchor(cwd=process.cwd()) {
+  let covered; const cfg=await publish(cwd,async({r,cfg,s,storage},last)=>{
+    const p=await latestPush(s,storage,cfg.publicKey,cfg.repositoryId,cfg.owner,cfg.repository,cfg.chainId);
+    check(p,`No signed pushes found; run git push to rouge://${cfg.owner}/${cfg.repository} first`); const pm=p.manifest; covered=pm.sequence;
+    check(pm.head,'The latest signed push has no branch to anchor');
+    const commit=pm.refs.find(x=>x.name===pm.head).oid; let local;
+    try { local=git(r.root,['rev-parse','--verify','--quiet',`${commit}^{commit}`]).trim(); } catch { local=null; }
+    check(local===commit,'The pushed default branch is not available in this repository; fetch it first');
+    const earlier=last?.envelope.manifest.push;
+    if(earlier && earlier!==p.cid) { const before=(await p.load(earlier)).manifest; await extendsPush(p.load,pm,p.cid,before.sequence,earlier,'Signed push log does not extend the previously anchored push'); }
+    return {head:commit,root:rootHash(r.root,commit),push:p.cid,same:m=>m.push===p.cid,bundle:async()=>pm.bundle_cid};
+  });
+  return {...cfg,covered};
 }
 export async function clone(uri,cwd=process.cwd(),destination) {
   const match=/^rouge:\/\/([a-z0-9][a-z0-9_-]{0,63})\/([a-z0-9][a-z0-9_-]{0,63})$/.exec(uri); check(match,'Malformed rouge URI');
@@ -109,7 +154,8 @@ export async function verify(cwd=process.cwd()) {
   const records=await history(ctx),latest=records.at(-1); check(latest?.envelopeCid===cfg.envelopeCid,'Local repository proof is not the latest canonical proof; clone the latest state');
   const e=verifyEnvelope(await storage.get(cfg.envelopeCid),cfg.publicKey),m=e.manifest;
   check(head(r.root)===m.head,'Local Git HEAD does not match proven HEAD'); clean(r.root); check(rootHash(r.root,m.head)===m.root,'Repository root mismatch');
-  await storage.get(m.bundle_cid); return {head:m.head,root:m.root,proof:latest.proof,fingerprint:fingerprint(cfg.publicKey)};
+  await storage.get(m.bundle_cid); const pushes=m.version===2 ? (await anchoredPush(storage,m,cfg.publicKey)).sequence : null;
+  return {head:m.head,root:m.root,proof:latest.proof,fingerprint:fingerprint(cfg.publicKey),pushes};
 }
 export async function status(cwd=process.cwd()) {
   const {r,cfg}=await context(cwd); return {uri:`rouge://${cfg.owner}/${cfg.repository}`,head:head(r.root),sequence:cfg.sequence,proof:cfg.proof,publicKey:cfg.publicKey,fingerprint:fingerprint(cfg.publicKey),storage:cfg.storage,api:cfg.api,chainId:cfg.chainId,scope:'Committed reachable Git objects; untracked files excluded'};

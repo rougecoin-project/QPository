@@ -4,7 +4,7 @@ import { verify, readJson } from './qpo.mjs';
 import { git, repo } from './git.mjs';
 import { storageFrom } from './storage.mjs';
 import { Chain } from './chain.mjs';
-import { hash, check } from './protocol.mjs';
+import { hash, check, verifyPush } from './protocol.mjs';
 export async function webExport(destination,cwd=process.cwd()) {
   await verify(cwd);
   const r=repo(cwd),cfg=await readJson(r.state),storage=storageFrom(process.env.QPO_STORAGE || cfg.storage,process.env.QPO_STORAGE_TOKEN);
@@ -23,6 +23,16 @@ export async function webExport(destination,cwd=process.cwd()) {
     for(const objectCid of [record.envelopeCid,record.envelope.manifest.bundle_cid]) {
       await writeFile(join(out,'objects',objectCid.slice(7)),await storage.get(objectCid));
     }
+  }
+  // Publish the signed push log too, so git clone rouge://owner/repository works against the static site.
+  const top=await storage.getHead(cfg.repositoryId);
+  if(top) {
+    for(let at=top;at;) {
+      const bytes=await storage.get(at),pm=verifyPush(bytes,cfg.publicKey).manifest; await writeFile(join(out,'objects',at.slice(7)),bytes);
+      if(at===top) await writeFile(join(out,'objects',pm.bundle_cid.slice(7)),await storage.get(pm.bundle_cid));
+      at=pm.previous;
+    }
+    await mkdir(join(out,'heads'),{recursive:true}); await writeFile(join(out,'heads',hash(cfg.repositoryId)),top);
   }
   let catalogue={version:1,repositories:[]};try{catalogue=JSON.parse(await readFile(join(out,'catalogue.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
   check(catalogue.version===1&&Array.isArray(catalogue.repositories),'Invalid website catalogue');

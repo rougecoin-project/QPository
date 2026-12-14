@@ -15,8 +15,8 @@ export async function verifyPublished(data){
  const fields=['bundle_cid','chain_id','head','owner','owner_public_key','previous','protocol','repository','repository_id','root','sequence','timestamp','version'].sort().join(',');
  for(let i=0;i<data.history.length;i++){
   const record=data.history[i],e=record.envelope,m=e.manifest;
-  assert(Object.keys(e).sort().join(',')==='manifest,signature'&&Object.keys(m).sort().join(',')===fields,'Malformed manifest fields');
-  assert(m.protocol==='qpository'&&m.version===1&&m.chain_id===data.chainId,'Incompatible manifest');assert(m.owner_public_key===data.expectedKey&&/^[a-f0-9]{6618}$/.test(e.signature),'Unknown signer or malformed signature');
+  assert(Object.keys(e).sort().join(',')==='manifest,signature'&&Object.keys(m).sort().join(',')===(m.version===2?[...fields.split(','),'push'].sort().join(','):fields),'Malformed manifest fields');
+  assert(m.protocol==='qpository'&&(m.version===1||(m.version===2&&/^sha256:[a-f0-9]{64}$/.test(m.push)))&&m.chain_id===data.chainId,'Incompatible manifest');assert(m.owner_public_key===data.expectedKey&&/^[a-f0-9]{6618}$/.test(e.signature),'Unknown signer or malformed signature');
   assert(/^[a-z0-9][a-z0-9_-]{0,63}$/.test(m.owner)&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(m.repository),'Invalid repository name');
   assert(m.repository_id===`${await sha(unhex(data.expectedKey))}/${m.repository}`,'Invalid repository identity');const first=data.history[0].envelope.manifest;
   assert(m.repository_id===first.repository_id&&m.owner===first.owner&&m.sequence===i+1&&m.previous===previous,'Broken proof history');

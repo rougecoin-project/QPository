@@ -25,5 +25,6 @@ test('reject duplicate keys, noncanonical bytes, unknown fields and unsupported 
   assert.throws(()=>parseCanonical(Buffer.from('{ "a":1}')),/Noncanonical/);
   for(const value of [NaN,1.1,-0,undefined,'é']) assert.throws(()=>canonical({a:value}));
   const e=signManifest(manifest,wallet); e.manifest.extra=true; assert.throws(()=>verifyEnvelope(canonical(e),wallet.publicKey),/fields/);
-  e.manifest.version=2; delete e.manifest.extra; assert.throws(()=>verifyEnvelope(canonical(e),wallet.publicKey),/protocol/);
+  e.manifest.version=2; delete e.manifest.extra; assert.throws(()=>verifyEnvelope(canonical(e),wallet.publicKey),/fields/);
+  e.manifest.version=3; assert.throws(()=>verifyEnvelope(canonical(e),wallet.publicKey),/protocol/);
 });

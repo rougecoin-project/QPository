@@ -14,7 +14,7 @@ npm link
 npm test
 ```
 
-`npm link` installs the `qpo` and `qpo-storage` commands. Alternatively run `node /absolute/path/QPository/bin/qpo.mjs <command>` without linking. Windows and Linux CI are configured; local validation was performed on Windows.
+`npm link` installs the `qpo` and `qpo-storage` commands, plus the `git-remote-rouge` helper that lets plain Git use `rouge://` URLs. Alternatively run `node /absolute/path/QPository/bin/qpo.mjs <command>` without linking. Windows and Linux CI are configured; local validation was performed on Windows.
 
 ## Real testnet milestone
 
@@ -62,9 +62,34 @@ Chain confirmation: configured node canonical state (trusted-node mode)
 
 Clone checks out the proven commit detached; create a branch with ordinary Git to continue development. Existing destination directories are rejected. A second push of identical proven content is idempotent. Verify requires the latest published proof and the matching local HEAD; older clones must clone the latest state into a new directory.
 
+## Plain git push, anchored on demand
+
+With the helper on PATH, a `rouge://owner/repository` URL is an ordinary Git remote. Pushing is free: each push is signed with the local ML-DSA-65 identity and stored, and nothing is sent to RougeChain.
+
+```sh
+git remote add origin rouge://test/qpository-demo
+git push -u origin main
+git push origin --tags
+qpo anchor
+```
+
+Readers use the same URL with the owner's public key pinned or supplied in `QPO_OWNER_KEY`:
+
+```sh
+git clone rouge://test/qpository-demo
+git pull
+```
+
+- **What a push records.** Every pushed branch and tag, the default branch, a content root over all reachable objects and a link to the previous push, in one signed record. The bundle it references is a normal Git bundle. A first push from a repository that never ran `qpo init` creates the local settings itself.
+- **What `qpo anchor` does.** It writes one RougeChain proof for the default branch of the latest signed push. The proof names that push record, so it covers every push since the previous anchor for a single 5 XRGE fee. `qpo anchor --web <website-dist>` also exports the site snapshot. `qpo push` still works as the one-step anchor of the checked-out HEAD.
+- **Who can push.** Only the identity whose key owns the repository. Updates that are not fast-forward need `git push --force`, and they are appended as a new signed record rather than replacing an old one.
+- **Rollback protection.** The storage pointer to the latest push only advances one signed record at a time, and only for the repository's own key. Each machine also remembers the newest push it has seen and refuses a log that no longer contains it.
+- **Limits of an unanchored push.** It has no independent timestamp, and a reader who has never seen the repository cannot tell whether the publisher and storage host replaced it. Anchor what needs to be provable. Anchors prove the default branch; other branches and tags are covered through the signed push record the anchor names.
+- **Not yet supported.** Pushes upload the full history each time (128 MiB cap), there is one signer per repository, and ref names must be printable ASCII. `qpo::rouge://owner/repository` works where another tool already claims the `rouge` scheme.
+
 ## Independent machines and HTTP CAS
 
-Run `qpo-storage` on a storage host. Its default is loopback port 8787 and `.qpo-storage`. Set `QPO_STORAGE_DIR` for persistent storage and `QPO_STORAGE_TOKEN` to require a bearer token for writes. Public reads need no token. Put the service behind HTTPS; set `QPO_STORAGE_HOST` only when intentionally exposing it through a proxy. Objects have a 128 MiB V0.1 cap.
+Run `qpo-storage` on a storage host. It serves content-addressed objects under `/objects/` and the latest-push pointers under `/heads/`. Its default is loopback port 8787 and `.qpo-storage`. Set `QPO_STORAGE_DIR` for persistent storage and `QPO_STORAGE_TOKEN` to require a bearer token for writes. Public reads need no token. Put the service behind HTTPS; set `QPO_STORAGE_HOST` only when intentionally exposing it through a proxy. Objects have a 128 MiB V0.1 cap.
 
 On the publisher, set `QPO_STORAGE=https://your-cas.example` and the write token. On another machine, install QPository and set the same `QPO_STORAGE`, expected `QPO_CHAIN_ID` and `QPO_API`, and set `QPO_OWNER_KEY` to the full PUBLIC ML-DSA key obtained through a trusted channel. Then run clone and verify. Never transfer the identity.json private key to a verifier. A successful clone pins the supplied public key locally.
 

@@ -24,7 +24,7 @@ Today's scope: public repositories published with the local CLI, browsed and ver
 - Export the latest live demo with the new objects directory and deploy it.
 - Clone against that deployed endpoint from an independent environment. Existing tests use an SDK HTTP fixture; the earlier real testnet demo used shared file storage. Neither substitutes for this final hosted-endpoint check.
 
-No browser-based repository publishing, accounts, issues, pull requests, private repositories or encryption are included in today's scope.
+Plain git push and clone over rouge:// are available through the git-remote-rouge helper; pushes are signed and free, and qpo anchor publishes the proof. No browser-based repository publishing, accounts, issues, pull requests, private repositories or encryption are included in today's scope.
 
 ## Netlify validation — 2026-10-06
 

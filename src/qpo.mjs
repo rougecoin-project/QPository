@@ -21,9 +21,11 @@ export async function identity(s) {
   let w;
   try { w=await readJson(path); } catch(e) { if(e.code!=='ENOENT' || process.env.QPO_KEY_FILE) throw e; w=Wallet.generateRandom().toJSON(); await mkdir(s.home,{recursive:true,mode:0o700});
     if(process.platform==='win32') {
-      const sid=execFileSync('whoami',['/user','/fo','csv','/nh'],{encoding:'utf8'}).match(/S-1-[0-9-]+/)?.[0];
+      // Full paths: under Git's shell (git push, Git Bash) PATH lists Unix tools of the same names first.
+      const system=join(process.env.SystemRoot || 'C:\\Windows','System32');
+      const sid=execFileSync(join(system,'whoami.exe'),['/user','/fo','csv','/nh'],{encoding:'utf8'}).match(/S-1-[0-9-]+/)?.[0];
       check(sid,'Cannot determine local identity SID');
-      execFileSync('icacls',[s.home,'/inheritance:r','/grant:r','*'+sid+':(OI)(CI)F'],{stdio:'pipe'});
+      execFileSync(join(system,'icacls.exe'),[s.home,'/inheritance:r','/grant:r','*'+sid+':(OI)(CI)F'],{stdio:'pipe'});
     }
     await saveJson(path,w,true); }
   keyHex(w.publicKey); keyHex(w.privateKey,4032); check(Wallet.fromKeys(w.publicKey,w.privateKey).verify(),'Invalid local identity'); return w;

@@ -93,6 +93,10 @@ test('plain git push, clone and fetch over rouge:// are signed, free of chain fe
   // The exported static site verifies in the browser code and serves git clone without the publisher's storage.
   const catalogue=JSON.parse(await readFile(join(web,'catalogue.json'),'utf8')),data=JSON.parse(await readFile(join(web,catalogue.repositories[0].data),'utf8'));
   const published=await verifyPublished(data); assert.equal(published.manifest.version,2); validateManifest(published.manifest);
+  assert.deepEqual(published.pushes.map(p=>p.sequence),[1,2,3,4,5,6]); assert.equal(data.history[1].envelope.manifest.push,published.pushes[5].cid);
+  let altered=structuredClone(data); altered.pushes[2].envelope.manifest.refs[0].oid='0'.repeat(40); await assert.rejects(verifyPublished(altered),/signature invalid/);
+  altered=structuredClone(data); altered.pushes.pop(); await assert.rejects(verifyPublished(altered),/Anchor does not match/);
+  altered=structuredClone(data); altered.pushes.splice(1,1); await assert.rejects(verifyPublished(altered),/Broken push log/);
   const site=createServer(async(req,res)=>{ try { const bytes=await readFile(join(web,...new URL(req.url,'http://x').pathname.split('/').filter(x=>x && x!=='..'))); res.writeHead(200).end(req.method==='HEAD'?undefined:bytes); } catch { res.writeHead(404).end(); } });
   servers.push(site); const mirror={...base,QPO_STORAGE:await listen(site),QPO_HOME:join(dir,'mirror-reader'),QPO_OWNER_KEY:identity.publicKey};
   await git(dir,mirror,'clone','rouge://test/demo','from-site'); assert.equal(await readFile(join(dir,'from-site','more.txt'),'utf8'),'even more\n');

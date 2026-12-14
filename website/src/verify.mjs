@@ -33,7 +33,25 @@ export async function verifyPublished(data){
   const header=encoder.encode(`${o.type} ${bytes.length}\0`),gitBytes=new Uint8Array(header.length+bytes.length);gitBytes.set(header);gitBytes.set(bytes,header.length);assert(await sha(gitBytes,o.oid.length===40?'SHA-1':'SHA-256')===o.oid,'Git object identity mismatch');
   inventory.push({oid:o.oid,type:o.type,size:bytes.length,sha256:await sha(bytes)});map.set(o.oid,{...o,bytes});
  }
- assert(await sha(canonical({objects:inventory}))===m.root,'Repository content root mismatch');assert(map.get(m.head)?.type==='commit','Proven HEAD is missing');return {manifest:m,map};
+ assert(await sha(canonical({objects:inventory}))===m.root,'Repository content root mismatch');assert(map.get(m.head)?.type==='commit','Proven HEAD is missing');return {manifest:m,map,pushes:await verifyPushes(data)};
+}
+// Signed push records: each must carry the owner's signature and link to the one before; every version 2 anchor must name one of them.
+export async function verifyPushes(data){
+ if(data.pushes===undefined)return [];assert(Array.isArray(data.pushes)&&data.pushes.length<=10000,'Invalid push log');
+ const keys=o=>Object.keys(o).sort().join(','),first=data.history[0].envelope.manifest,prefix=encoder.encode('ROUGECHAIN_QPOSITORY_PUSH_V1\0'),oid=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,out=[];let previous=null;
+ for(let i=0;i<data.pushes.length;i++){
+  const record=data.pushes[i],e=record.envelope,m=e.manifest;
+  assert(keys(e)==='manifest,signature'&&keys(m)==='bundle_cid,chain_id,head,owner,owner_public_key,previous,protocol,refs,repository,repository_id,root,sequence,timestamp,version','Malformed push record');
+  assert(m.protocol==='qpository-push'&&m.version===1&&m.chain_id===data.chainId&&m.owner_public_key===data.expectedKey&&m.repository_id===first.repository_id&&m.owner===first.owner&&m.repository===first.repository,'Incompatible push record');
+  assert(m.sequence===i+1&&m.previous===previous,'Broken push log');
+  assert(Array.isArray(m.refs)&&m.refs.length>0&&m.refs.every((r,j)=>keys(r)==='name,oid'&&typeof r.name==='string'&&/^refs\/[\x21-\x7e]{1,195}$/.test(r.name)&&oid.test(r.oid)&&(j===0||r.name>m.refs[j-1].name)),'Malformed pushed refs');
+  assert(m.head===null||m.refs.some(r=>r.name===m.head),'Malformed default branch');assert(/^[a-f0-9]{64}$/.test(m.root)&&/^sha256:[a-f0-9]{64}$/.test(m.bundle_cid)&&/^[a-f0-9]{6618}$/.test(e.signature),'Malformed push record');
+  assert(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(m.timestamp)&&new Date(m.timestamp).toISOString()===m.timestamp&&(i===0||m.timestamp>=out[i-1].timestamp),'Malformed push timestamp');
+  const body=canonical(m),message=new Uint8Array(prefix.length+body.length);message.set(prefix);message.set(body,prefix.length);
+  assert(ml_dsa65.verify(unhex(e.signature),message,unhex(data.expectedKey)),'Push record signature invalid');assert(record.cid===`sha256:${await sha(canonical(e))}`,'Push record CID mismatch');previous=record.cid;out.push({...m,cid:record.cid});
+ }
+ for(const h of data.history){const a=h.envelope.manifest;if(a.version!==2)continue;const p=out.find(x=>x.cid===a.push);assert(p&&p.bundle_cid===a.bundle_cid&&p.refs.find(r=>r.name===p.head)?.oid===a.head,'Anchor does not match its signed push');}
+ return out;
 }
 export function commitDetails(object){assert(object?.type==='commit','Missing commit');const text=decoder.decode(object.bytes),split=text.indexOf('\n\n'),header=text.slice(0,split),message=text.slice(split+2).trim();return {oid:object.oid,tree:/^tree ([a-f0-9]+)$/m.exec(header)?.[1],parents:[...header.matchAll(/^parent ([a-f0-9]+)$/gm)].map(x=>x[1]),author:/^author (.+) <[^>]*> (\d+) [+-]\d+$/m.exec(header)?.[1]||'Unknown author',date:Number(/^author .+ (\d+) [+-]\d+$/m.exec(header)?.[1])*1000,message};}
 export function filesAt(map,head){const result=[],length=head.length/2;let visited=0;function walk(oid,prefix,depth=0){assert(depth<100&&++visited<=100000,'Invalid tree depth');const obj=map.get(oid);assert(obj?.type==='tree','Missing tree');const b=obj.bytes;let offset=0;while(offset<b.length){const space=b.indexOf(32,offset),nul=b.indexOf(0,space+1);assert(space>offset&&nul>space&&nul+1+length<=b.length,'Invalid tree');const mode=decoder.decode(b.subarray(offset,space)),name=decoder.decode(b.subarray(space+1,nul));assert(name!=='.'&&name!=='..'&&!name.includes('/')&&!name.includes('\\'),'Invalid file path');const id=hex(b.subarray(nul+1,nul+1+length));offset=nul+1+length;if(mode==='40000')walk(id,`${prefix}${name}/`,depth+1);else{assert(map.get(id)?.type==='blob','Missing file content');result.push({path:prefix+name,oid:id,mode,bytes:map.get(id).bytes});}}}walk(commitDetails(map.get(head)).tree,'');return result.sort((a,b)=>a.path.localeCompare(b.path));}

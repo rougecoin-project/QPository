@@ -25,10 +25,10 @@ export async function webExport(destination,cwd=process.cwd()) {
     }
   }
   // Publish the signed push log too, so git clone rouge://owner/repository works against the static site.
-  const top=await storage.getHead(cfg.repositoryId);
+  const top=await storage.getHead(cfg.repositoryId),pushes=[];
   if(top) {
     for(let at=top;at;) {
-      const bytes=await storage.get(at),pm=verifyPush(bytes,cfg.publicKey).manifest; await writeFile(join(out,'objects',at.slice(7)),bytes);
+      const bytes=await storage.get(at),pe=verifyPush(bytes,cfg.publicKey),pm=pe.manifest; await writeFile(join(out,'objects',at.slice(7)),bytes); pushes.unshift({envelope:pe,cid:at});
       if(at===top) await writeFile(join(out,'objects',pm.bundle_cid.slice(7)),await storage.get(pm.bundle_cid));
       at=pm.previous;
     }
@@ -37,7 +37,7 @@ export async function webExport(destination,cwd=process.cwd()) {
   let catalogue={version:1,repositories:[]};try{catalogue=JSON.parse(await readFile(join(out,'catalogue.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
   check(catalogue.version===1&&Array.isArray(catalogue.repositories),'Invalid website catalogue');
   const uri=`rouge://${cfg.owner}/${cfg.repository}`;check(!catalogue.repositories.some(x=>x.uri===uri&&x.repositoryId!==cfg.repositoryId),'Website alias is pinned to another identity');
-  await writeFile(join(out,relative),JSON.stringify({version:1,expectedKey:cfg.publicKey,api:process.env.QPO_API || cfg.api,chainId:cfg.chainId,envelopeCid:last.envelopeCid,proof:last.proof,history:history.map(x=>({envelope:x.envelope,cid:x.envelopeCid})),objects,bundlePath}));
+  await writeFile(join(out,relative),JSON.stringify({version:1,expectedKey:cfg.publicKey,api:process.env.QPO_API || cfg.api,chainId:cfg.chainId,envelopeCid:last.envelopeCid,proof:last.proof,history:history.map(x=>({envelope:x.envelope,cid:x.envelopeCid})),pushes,objects,bundlePath}));
   await writeFile(join(out,bundlePath),await storage.get(m.bundle_cid));
   catalogue.repositories=catalogue.repositories.filter(x=>x.repositoryId!==cfg.repositoryId);catalogue.repositories.push({owner:cfg.owner,name:cfg.repository,uri,repositoryId:cfg.repositoryId,head:m.head,sequence:m.sequence,timestamp:m.timestamp,data:relative});
   await writeFile(join(out,'catalogue.json'),JSON.stringify(catalogue,null,2));return {uri,destination:out};

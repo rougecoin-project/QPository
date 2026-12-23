@@ -6,6 +6,7 @@ import { Wallet } from '@rougechain/sdk';
 import { canonical, check, name, keyHex, hash, repositoryId, signManifest, verifyEnvelope, verifyPush, fingerprint } from './protocol.mjs';
 import { storageFrom } from './storage.mjs';
 import { Chain } from './chain.mjs';
+import { seal, unseal, ask } from './keystore.mjs';
 import { git, repo, optionalConfig, head, clean, rootHash, bundle, checkBundle, checkoutBundle } from './git.mjs';
 export async function readJson(path) { return JSON.parse((await readFile(path,'utf8')).replace(/^\uFEFF/,'')); }
 export async function saveJson(path,value,exclusive=false) {
@@ -16,8 +17,11 @@ export async function saveJson(path,value,exclusive=false) {
 export function settings() {
   return {home:resolve(process.env.QPO_HOME || join(homedir(),'.qpository')),api:process.env.QPO_API || 'https://testnet.rougechain.io/api',chainId:process.env.QPO_CHAIN_ID || 'rougechain-devnet-1',storage:process.env.QPO_STORAGE || resolve(process.env.QPO_HOME || join(homedir(),'.qpository'),'objects')};
 }
-export async function identity(s) {
-  const path=process.env.QPO_KEY_FILE || join(s.home,'identity.json');
+const keyPath=s=>process.env.QPO_KEY_FILE || join(s.home,'identity.json'),unlocked=new Map();
+function usable(w) { keyHex(w.publicKey); keyHex(w.privateKey,4032); check(Wallet.fromKeys(w.publicKey,w.privateKey).verify(),'Invalid local identity'); return w; }
+// unlock=false returns only the public key and never asks for a passphrase; signing callers unlock once per process.
+export async function identity(s,unlock=true) {
+  const path=keyPath(s);
   let w;
   try { w=await readJson(path); } catch(e) { if(e.code!=='ENOENT' || process.env.QPO_KEY_FILE) throw e; w=Wallet.generateRandom().toJSON(); await mkdir(s.home,{recursive:true,mode:0o700});
     if(process.platform==='win32') {
@@ -27,8 +31,23 @@ export async function identity(s) {
       check(sid,'Cannot determine local identity SID');
       execFileSync(join(system,'icacls.exe'),[s.home,'/inheritance:r','/grant:r','*'+sid+':(OI)(CI)F'],{stdio:'pipe'});
     }
+    // A passphrase supplied at creation means the private key never touches the disk unencrypted.
+    if(process.env.QPO_PASSPHRASE!==undefined) { unlocked.set(path,usable(w)); await saveJson(path,seal(w,process.env.QPO_PASSPHRASE),true); return unlock ? w : {publicKey:w.publicKey}; }
     await saveJson(path,w,true); }
-  keyHex(w.publicKey); keyHex(w.privateKey,4032); check(Wallet.fromKeys(w.publicKey,w.privateKey).verify(),'Invalid local identity'); return w;
+  if(!w.encrypted) return usable(w);
+  keyHex(w.publicKey); if(!unlock) return {publicKey:w.publicKey};
+  if(!unlocked.has(path)) unlocked.set(path,usable(unseal(w,await ask(`Passphrase for QPository identity ${fingerprint(w.publicKey).slice(0,12)}: `))));
+  return unlocked.get(path);
+}
+export async function protect() {
+  const s=settings(),path=keyPath(s),file=await readJson(path).catch(e=>{ if(e.code==='ENOENT') throw new Error('No local identity yet; qpo init or qpo fund creates one'); throw e; });
+  const wallet=usable(file.encrypted ? unseal(file,await ask('Current passphrase: ')) : file);
+  const sealed=seal(wallet,await ask('New passphrase: ',{variable:file.encrypted ? 'QPO_NEW_PASSPHRASE' : 'QPO_PASSPHRASE',confirm:true}));
+  await saveJson(path,sealed); unlocked.delete(path); return {fingerprint:fingerprint(wallet.publicKey),changed:Boolean(file.encrypted)};
+}
+export async function unprotect() {
+  const s=settings(),path=keyPath(s),file=await readJson(path); check(file.encrypted,'This identity is not passphrase protected');
+  const wallet=usable(unseal(file,await ask('Current passphrase: '))); await saveJson(path,{publicKey:wallet.publicKey,privateKey:wallet.privateKey}); unlocked.delete(path); return {fingerprint:fingerprint(wallet.publicKey)};
 }
 export async function pin(s,owner,key) {
   const path=join(s.home,'owners',`${name(owner)}.json`);
@@ -44,7 +63,7 @@ export async function expected(s,owner) {
 export async function init(cwd=process.cwd()) {
   const r=repo(cwd); head(r.root); clean(r.root); rootHash(r.root,head(r.root));
   try { await readFile(r.state); throw new Error('Repository already initialized'); } catch(e) { if(e.code!=='ENOENT') throw e; }
-  const s=settings(),w=await identity(s),owner=name(process.env.QPO_OWNER || 'test'),repository=name(process.env.QPO_REPO || basename(r.root).toLowerCase());
+  const s=settings(),w=await identity(s,false),owner=name(process.env.QPO_OWNER || 'test'),repository=name(process.env.QPO_REPO || basename(r.root).toLowerCase());
   await pin(s,owner,w.publicKey);
   const cfg={version:1,owner,repository,publicKey:w.publicKey,repositoryId:repositoryId(w.publicKey,repository),api:s.api,chainId:s.chainId,storage:s.storage,sequence:0,envelopeCid:null,proof:null,pending:null};
   await saveJson(r.state,cfg,true); return cfg;
@@ -75,7 +94,7 @@ async function publish(cwd,plan) {
   const lock=`${r.state}.lock`; await writeFile(lock,'push',{flag:'wx',mode:0o600});
   try {
     const records=await history(ctx),last=records.at(-1),p=await plan(ctx,last);
-    const wallet=await identity(s); check(wallet.publicKey===cfg.publicKey,'Local private key does not match repository owner');
+    check((await identity(s,false)).publicKey===cfg.publicKey,'Local private key does not match repository owner');
     // Recover a successfully mined push whose local state update was interrupted.
     if(last && p.same(last.envelope.manifest)) {
       Object.assign(cfg,{sequence:last.envelope.manifest.sequence,envelopeCid:last.envelopeCid,proof:last.proof,pending:null}); await saveJson(r.state,cfg); return cfg;
@@ -84,7 +103,7 @@ async function publish(cwd,plan) {
     // Fail before uploading when the identity is certainly unfunded; nodes without a balance route are not blocked.
     let balance=null; try { balance=await chain.balance(cfg.publicKey); } catch { /* balance preflight is advisory */ }
     check(balance!==0,'Identity has no XRGE to pay for the push; run qpo fund on a testnet or transfer funds to the public key shown by qpo status');
-    const bundleCid=await p.bundle();
+    const wallet=await identity(s),bundleCid=await p.bundle();
     const manifest={protocol:'qpository',version:p.push ? 2 : 1,repository_id:cfg.repositoryId,owner:cfg.owner,repository:cfg.repository,owner_public_key:cfg.publicKey,chain_id:cfg.chainId,head:p.head,root:p.root,bundle_cid:bundleCid,timestamp:new Date().toISOString(),sequence:records.length+1,previous:last?.envelopeCid || null,...(p.push ? {push:p.push} : {})};
     const envelopeCid=await storage.put(canonical(signManifest(manifest,wallet)));
     cfg.pending=envelopeCid; await saveJson(r.state,cfg);
@@ -160,5 +179,6 @@ export async function verify(cwd=process.cwd()) {
   return {head:m.head,root:m.root,proof:latest.proof,fingerprint:fingerprint(cfg.publicKey),pushes};
 }
 export async function status(cwd=process.cwd()) {
-  const {r,cfg}=await context(cwd); return {uri:`rouge://${cfg.owner}/${cfg.repository}`,head:head(r.root),sequence:cfg.sequence,proof:cfg.proof,publicKey:cfg.publicKey,fingerprint:fingerprint(cfg.publicKey),storage:cfg.storage,api:cfg.api,chainId:cfg.chainId,scope:'Committed reachable Git objects; untracked files excluded'};
+  const {r,cfg,s}=await context(cwd),key=await readJson(keyPath(s)).catch(()=>null);
+  return {keyProtection:!key ? 'no local signing key' : key.publicKey!==cfg.publicKey ? 'local key belongs to another identity' : key.encrypted ? 'passphrase' : 'none (run qpo protect)',uri:`rouge://${cfg.owner}/${cfg.repository}`,head:head(r.root),sequence:cfg.sequence,proof:cfg.proof,publicKey:cfg.publicKey,fingerprint:fingerprint(cfg.publicKey),storage:cfg.storage,api:cfg.api,chainId:cfg.chainId,scope:'Committed reachable Git objects; untracked files excluded'};
 }

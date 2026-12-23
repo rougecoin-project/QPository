@@ -24,7 +24,7 @@ export async function helper(url,{input=process.stdin,output=process.stdout,log=
   // Reading needs the owner's pinned or supplied public key; publishing needs the matching local identity.
   async function load(forPush) {
     if(forPush) {
-      wallet=await identity(s);
+      wallet=await identity(s,false);
       try { key=await expected(s,owner); } catch(e) { if(!/Unknown signer/.test(e.message)) throw e; await pin(s,owner,wallet.publicKey); key=wallet.publicKey; }
       check(key===wallet.publicKey,`This identity does not own rouge://${owner}/${repository}; only the owner's key can publish`);
     } else key=await expected(s,owner);
@@ -72,18 +72,19 @@ export async function helper(url,{input=process.stdin,output=process.stdout,log=
       for(const r of next) check(quiet(()=>git(gitDir,['cat-file','-t',r.oid])),`${r.name} is not available locally; fetch first`);
       const branches=next.filter(r=>r.name.startsWith('refs/heads/')).map(r=>r.name),current=quiet(()=>git(gitDir,['symbolic-ref','--quiet','HEAD']));
       const head=[remote?.manifest.head,current,'refs/heads/main','refs/heads/master',branches[0]].find(x=>branches.includes(x)) || null;
-      const lock=join(gitDir,'qpository-push.lock'); await writeFile(lock,'push',{flag:'wx',mode:0o600});
+      // Unlock the key before taking the lock, so a passphrase prompt is never answered while other pushes are held off.
+      const signer=await identity(s),lock=join(gitDir,'qpository-push.lock'); await writeFile(lock,'push',{flag:'wx',mode:0o600});
       try {
         const root=rootHash(gitDir,[...new Set(next.map(r=>r.oid))]),bundleCid=await storage.put(await bundleRefs(gitDir,next,head)),id=repositoryId(key,repository);
         const manifest={protocol:'qpository-push',version:1,repository_id:id,owner,repository,owner_public_key:key,chain_id:chainId,refs:next,head,root,bundle_cid:bundleCid,timestamp:new Date().toISOString(),sequence:(remote?.manifest.sequence || 0)+1,previous:remote?.cid || null};
-        const envelopeCid=await storage.put(canonical(signPush(manifest,wallet)));
+        const envelopeCid=await storage.put(canonical(signPush(manifest,signer)));
         await storage.setHead(id,envelopeCid); await recordPush(s,id,manifest.sequence,envelopeCid);
         // First publish from this clone: record the public settings qpo anchor, verify and status expect.
         if(!cfg) { cfg={version:1,owner,repository,publicKey:key,repositoryId:id,api:s.api,chainId,storage:storageLocation,sequence:0,envelopeCid:null,proof:null,pending:null}; await saveJson(statePath,cfg,true).catch(e=>{ if(e.code!=='EEXIST') throw e; }); }
         remote={cid:envelopeCid,manifest};
         log(`QPository: signed push #${manifest.sequence} stored (${envelopeCid}). Not yet on RougeChain; run qpo anchor to publish the proof.`);
       } finally { await rm(lock,{force:true}); }
-    } catch(e) { const reason=e.code==='EEXIST' ? 'another push is in progress' : e.message.split('\n')[0]; for(const [dst,status] of results) if(status===null) results.set(dst,reason); for(const spec of specs) { const dst=spec.slice(spec.indexOf(':')+1); if(!results.has(dst)) results.set(dst,reason); } }
+    } catch(e) { const reason=e.code==='EEXIST' ? 'another push is in progress (if none is, delete qpository-push.lock in the .git directory)' : e.message.split('\n')[0]; for(const [dst,status] of results) if(status===null) results.set(dst,reason); for(const spec of specs) { const dst=spec.slice(spec.indexOf(':')+1); if(!results.has(dst)) results.set(dst,reason); } }
     finally { await say([...results].map(([dst,error])=>error===null ? `ok ${dst}\n` : `error ${dst} ${error}\n`).join('')+'\n'); }
   }
   let fetching=false,pushing=[];

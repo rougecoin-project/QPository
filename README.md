@@ -99,6 +99,7 @@ Environment variables (PowerShell uses `$env:QPO_STORAGE = 'value'`; shells use 
 | --- | --- |
 | QPO_HOME | Private local identity/trust directory; default ~/.qpository |
 | QPO_KEY_FILE | Existing SDK-format local wallet; no key transmitted |
+| QPO_PASSPHRASE | Unlocks a protected identity without a prompt (automation); QPO_NEW_PASSPHRASE supplies the new one when changing it |
 | QPO_OWNER / QPO_REPO | Init owner alias/repository name |
 | QPO_OWNER_KEY | Expected full owner public key, checked against existing pin |
 | QPO_API | Official SDK API base including /api |
@@ -107,7 +108,21 @@ Environment variables (PowerShell uses `$env:QPO_STORAGE = 'value'`; shells use 
 | QPO_STORAGE_TOKEN | HTTP CAS write token, never stored in manifest or Git |
 | QPO_CONFIRM_TIMEOUT_MS | Push confirmation timeout; default 60000 |
 
-Init persists public repository settings inside Git metadata (`.git/qpository.json`); private identity is outside Git. Unix key files/directories use 0600/0700. On Windows, generated identity directories disable inherited permissions and grant the current user access using their SID. Existing imported wallets retain their existing OS protection; protect them yourself. The local V0.1 wallet is plaintext at rest.
+Init persists public repository settings inside Git metadata (`.git/qpository.json`); private identity is outside Git. Unix key files/directories use 0600/0700. On Windows, generated identity directories disable inherited permissions and grant the current user access using their SID. Existing imported wallets retain their existing OS protection; protect them yourself. A newly generated identity is stored unencrypted until you run `qpo protect` (see below).
+
+## Protecting the signing key
+
+```sh
+qpo protect      # encrypt the private key with a passphrase, or change the passphrase
+qpo unprotect    # store it unencrypted again
+```
+
+`qpo protect` encrypts the private key in the identity file with a passphrase (scrypt, then AES-256-GCM). The public key stays readable, so `qpo status`, `qpo verify`, `qpo clone`, `git clone` and `git pull` never ask for it. Commands that sign do: `git push` to a `rouge://` remote, `qpo push`, `qpo anchor`, `qpo fund` and `qpo login-sign`. The prompt does not echo, and during `git push` it uses the terminal directly. `qpo status` reports whether the key is protected.
+
+- **No recovery.** A lost passphrase means a lost identity; nobody can reset it. Use at least 8 characters.
+- **Automation.** Set `QPO_PASSPHRASE` to answer without a prompt. Setting it when an identity is first created writes the key encrypted from the start. Without a terminal and without the variable, signing commands fail rather than wait.
+- **Windows.** `git push` cannot prompt there yet, so set `QPO_PASSPHRASE` for that command. `qpo` commands run in a terminal prompt normally.
+- **What it does not cover.** The key is decrypted in memory while a command signs. Earlier unencrypted copies and backups of the file are not rewritten. This is file encryption, not a hardware key.
 
 ## Scope and failures
 

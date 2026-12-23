@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { loginSign } from '../src/login.mjs';
-import { init, push, anchor, clone, verify, status, fund } from '../src/qpo.mjs';
+import { init, push, anchor, clone, verify, status, fund, protect, unprotect } from '../src/qpo.mjs';
 import { webExport } from '../src/web-export.mjs';
 const [command,...args]=process.argv.slice(2);
 function funded(f) {
@@ -17,6 +17,8 @@ try {
     } else console.log('Next: qpo fund requests testnet XRGE for this identity, then qpo push publishes.');
   }
   else if(command==='fund' && !args.length) funded(await fund());
+  else if(command==='protect' && !args.length) { const r=await protect(); console.log(`${r.changed ? 'Passphrase changed for' : 'Private key encrypted for'} identity ${r.fingerprint}\nThere is no recovery if the passphrase is lost. Earlier unencrypted copies or backups of the key file are not affected.`); }
+  else if(command==='unprotect' && !args.length) { const r=await unprotect(); console.log(`Passphrase removed; the private key for identity ${r.fingerprint} is stored unencrypted again`); }
   else if((command==='push' || command==='anchor') && (!args.length || (args.length===2 && args[0]==='--web' && args[1]))) {
     const c=command==='push' ? await push() : await anchor(); console.log(`RougeChain proof: ${c.proof}\nEnvelope: ${c.envelopeCid}`);
     if(c.covered) console.log(`Anchored signed pushes through #${c.covered}`);
@@ -30,5 +32,5 @@ try {
   else if(command==='verify' && !args.length) { const report=await verify(); console.log(`✓ Repository content verified\n✓ ML-DSA-65 signature valid\n✓ RougeChain proof confirmed\nProof: ${report.proof}\nChain confirmation: configured node canonical state (trusted-node mode)${report.pushes ? `\nSigned pushes anchored through #${report.pushes}` : ''}`); }
   else if(command==='web-export' && args.length===1) { const result=await webExport(args[0]); console.log('Published snapshot exported: '+result.uri+' to '+result.destination); }
   else if(command==='status' && !args.length) console.log(JSON.stringify(await status(),null,2));
-  else { console.log('Usage: qpo init [--fund] | fund | push [--web <website-dist>] | anchor [--web <website-dist>] | clone rouge://owner/repository [directory] | verify | status | web-export <website-dist>'); process.exitCode=command ? 1 : 0; }
+  else { console.log('Usage: qpo init [--fund] | fund | protect | unprotect | push [--web <website-dist>] | anchor [--web <website-dist>] | clone rouge://owner/repository [directory] | verify | status | web-export <website-dist>'); process.exitCode=command ? 1 : 0; }
 } catch(e) { console.error(`QPository: ${e.message}`); process.exitCode=1; }

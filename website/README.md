@@ -32,3 +32,7 @@ No browser key entry, upload signing, private repositories, issues, pull request
 ## Clone from the deployed snapshot storage
 
 Exports include a read-only `objects/` content-addressed directory with the signed envelopes and Git bundles for the published proof history. On another machine, set `QPO_STORAGE` to the deployed website's HTTPS origin, `QPO_OWNER_KEY` to the independently expected full public key, and the expected RougeChain API/network, then run `qpo clone rouge://owner/repository`. The website must be accessible to that machine; the current owner-private deployment requires access and is not a public storage endpoint. No write token or private key is needed by the verifier. The chain must still match the latest exported state; a stale deployment fails verification until redeployed. Publishers keep using writable file or HTTP CAS rather than the static site for push.
+
+## Search and sharing
+
+`npm run build` also prerenders the docs to `dist/docs/index.html` (so they are readable without scripts) and writes `sitemap.xml`, `robots.txt` and `site.webmanifest`. The site's public address is the `SITE` constant in `build.mjs`; change it there and in the `<head>` of `dist/index.html` if the site moves to another domain. `dist/og.png` is the 1200×630 social preview image.

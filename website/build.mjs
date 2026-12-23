@@ -1,3 +1,30 @@
 import { build } from 'esbuild';
-await build({entryPoints:['src/app.mjs'],bundle:true,format:'esm',platform:'browser',outfile:'dist/app.js',minify:true,sourcemap:false});
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { docsPage, sections } from './src/docs.mjs';
+// The public address of the site. Canonical links, the sitemap and social previews all use it.
+const SITE='https://qpository.netlify.app';
+await build({entryPoints:{app:'src/app.mjs',static:'src/static.mjs'},bundle:true,format:'esm',platform:'browser',outdir:'dist',minify:true,sourcemap:false});
+// Prerender the docs as a real page so search engines and link previews can read them without running scripts.
+const shell=await readFile('dist/index.html','utf8'),swap=(text,pattern,value)=>{ if(!pattern.test(text)) throw new Error(`Site shell changed: ${pattern}`); return text.replace(pattern,()=>value); };
+const title='QPository docs — install, sign pushes, anchor and verify',description='How to install QPository, sign Git pushes with ML-DSA-65, anchor proofs on RougeChain, clone and verify repositories, protect your key, run storage and connect AI agents over MCP.';
+const body=docsPage().replaceAll('href="#docs/','href="#doc-').replaceAll('href="#repositories"','href="/#repositories"').replaceAll('href="#login"','href="/#login"').replaceAll('href="skills.md"','href="/skills.md"');
+const crumbs={'@context':'https://schema.org','@graph':[{'@type':'TechArticle',headline:title,description,url:`${SITE}/docs/`,inLanguage:'en',isPartOf:{'@id':`${SITE}/#site`},about:sections.flatMap(([,items])=>items.map(([,name])=>name))},{'@type':'BreadcrumbList',itemListElement:[{'@type':'ListItem',position:1,name:'QPository',item:`${SITE}/`},{'@type':'ListItem',position:2,name:'Docs',item:`${SITE}/docs/`}]}]};
+let page=shell;
+page=swap(page,/<title>[^<]*<\/title>/,`<title>${title}</title>`);
+page=swap(page,/<meta name="description" content="[^"]*">/,`<meta name="description" content="${description}">`);
+page=swap(page,/<link rel="canonical" href="[^"]*">/,`<link rel="canonical" href="${SITE}/docs/">`);
+page=swap(page,/<meta property="og:url" content="[^"]*">/,`<meta property="og:url" content="${SITE}/docs/">`);
+page=swap(page,/<meta property="og:type" content="website">/,'<meta property="og:type" content="article">');
+for(const name of ['og:title','twitter:title']) page=swap(page,new RegExp(`<meta (property|name)="${name}" content="[^"]*">`),`<meta ${name.startsWith('og')?'property':'name'}="${name}" content="${title}">`);
+for(const name of ['og:description','twitter:description']) page=swap(page,new RegExp(`<meta (property|name)="${name}" content="[^"]*">`),`<meta ${name.startsWith('og')?'property':'name'}="${name}" content="${description}">`);
+page=swap(page,/<script type="application\/ld\+json">.*?<\/script>/s,`<script type="application/ld+json">${JSON.stringify(crumbs)}</script>`);
+page=swap(page,/<script type="module" src="\/app\.js"><\/script>/,'<script type="module" src="/static.js"></script>');
+page=swap(page,/<main id="app">.*?<\/main>/s,`<main id="app">${body}</main>`);
+page=page.replaceAll('href="#"','href="/"').replaceAll('href="#repositories"','href="/#repositories"').replaceAll('href="#login"','href="/#login"').replace('href="#app"','href="#app"');
+page=swap(page,/<a href="\/docs\/" data-nav="docs">/,'<a href="/docs/" data-nav="docs" class="current" aria-current="page">');
+await mkdir('dist/docs',{recursive:true}); await writeFile('dist/docs/index.html',page);
+const today=new Date().toISOString().slice(0,10);
+await writeFile('dist/sitemap.xml',`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[['/','1.0'],['/docs/','0.9'],['/skills.md','0.5']].map(([path,priority])=>`  <url><loc>${SITE}${path}</loc><lastmod>${today}</lastmod><priority>${priority}</priority></url>`).join('\n')}\n</urlset>\n`);
+await writeFile('dist/robots.txt',`User-agent: *\nAllow: /\nDisallow: /objects/\nDisallow: /heads/\nDisallow: /bundles/\nDisallow: /.netlify/\n\nSitemap: ${SITE}/sitemap.xml\n`);
+await writeFile('dist/site.webmanifest',JSON.stringify({name:'QPository',short_name:'QPository',description:'Post-quantum Git provenance anchored on RougeChain.',start_url:'/',display:'browser',background_color:'#07090d',theme_color:'#07090d',icons:[{src:'/icon-180.png',sizes:'180x180',type:'image/png'},{src:'/icon-512.png',sizes:'512x512',type:'image/png'},{src:'/logo.svg',sizes:'any',type:'image/svg+xml'}]}));
 console.log('QPository browser application built');

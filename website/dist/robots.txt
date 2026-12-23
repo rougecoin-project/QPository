@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /objects/
+Disallow: /heads/
+Disallow: /bundles/
+Disallow: /.netlify/
+
+Sitemap: https://qpository.netlify.app/sitemap.xml

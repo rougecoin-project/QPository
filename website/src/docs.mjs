@@ -102,10 +102,3 @@ ${terminal('t-login','qpo login-sign /path/to/qpository-login.json','sign in')}
 export function docsPage(){
  return `<div class="docs"><aside class="docs-nav" aria-label="Documentation"><div class="docs-nav-inner">${sections.map(([group,items])=>`<h2>${group}</h2>${items.map(([id,title])=>`<a href="#docs/${id}" data-doc="${id}">${title}</a>`).join('')}`).join('')}</div></aside><article class="docs-body"><header class="docs-head"><span class="eyebrow">DOCUMENTATION</span><h1>QPository docs</h1><p>From install to a verified clone. Testnet release V0.1.</p></header>${sections.flatMap(([,items])=>items).map(([id,title,body])=>`<section id="doc-${id}" class="doc-section"><h2><a class="anchor" href="#docs/${id}" aria-label="Link to ${title}">#</a>${title}</h2>${body()}</section>`).join('')}<p class="docs-foot"><a href="https://github.com/rougecoin-project/QPository" target="_blank" rel="noopener noreferrer">Source on GitHub</a> · <a href="#repositories">Browse repositories</a></p></article></div>`;
 }
-export function mountDocs(app,section,copy){
- app.innerHTML=docsPage();
- for(const button of app.querySelectorAll('[data-copy]'))button.onclick=()=>copy(button.dataset.copy);
- const links=[...app.querySelectorAll('[data-doc]')],mark=id=>{for(const a of links)a.classList.toggle('active',a.dataset.doc===id);};
- const target=section&&app.querySelector('#doc-'+CSS.escape(section));if(target)target.scrollIntoView();else window.scrollTo(0,0);mark(target?section:'overview');
- if('IntersectionObserver' in window){const seen=new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting)mark(e.target.id.slice(4));},{rootMargin:'-15% 0px -75% 0px'});for(const s of app.querySelectorAll('.doc-section'))seen.observe(s);}
-}

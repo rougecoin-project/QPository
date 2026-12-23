@@ -147,6 +147,8 @@ Other clients take the same command in their MCP configuration:
 
 The server uses the same `QPO_*` settings as the CLI, taken from its environment. Tools take the repository as an absolute `path`. Publishing stays with `git push` and `qpo anchor`.
 
+Agents without MCP can read [`website/dist/skills.md`](website/dist/skills.md), served by the site at `/skills.md`: one page with the commands, the tools and the safety rules (never touch the private key; ask before publishing or spending).
+
 ## Scope and failures
 
 Proven content is the committed HEAD and all reachable history, including modes, trees and blobs. Untracked files, ignored files, other refs, Git configuration and hooks are not published. Dirty tracked files/index, hidden tracked changes, shallow/partial repositories, submodules and Git LFS are unsupported and rejected. No automatic submodule fetching or external global Git filters are used during clone. Git object serialization is independent of worktree line endings.

@@ -20,6 +20,13 @@
     Cache-Control = "no-store"
     X-Content-Type-Options = "nosniff"
 
+[[headers]]
+  for = "/skills.md"
+  [headers.values]
+    Content-Type = "text/markdown; charset=utf-8"
+    Access-Control-Allow-Origin = "*"
+    X-Content-Type-Options = "nosniff"
+
 [functions]
   directory = "functions"
   node_bundler = "esbuild"

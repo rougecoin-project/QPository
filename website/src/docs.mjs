@@ -54,7 +54,8 @@ ${terminal('t-storage',"export QPO_STORAGE_DIR=/srv/qpository-storage\nexport QP
 ${terminal('t-mcp','claude mcp add qpository -- qpo-mcp','add to Claude Code')}
 <p>Other MCP clients take the command <code>qpo-mcp</code> in their server configuration.</p>
 ${table(['Tool','What the agent gets'],[['<code>qpository_verify</code>','The three provenance checks for a repository, or why they failed.'],['<code>qpository_status</code>','Address, owner key, last record, storage, network and key protection.'],['<code>qpository_log</code>','Signed pushes, newest first, and which RougeChain record covers each.'],['<code>qpository_balance</code>','The local identity’s XRGE balance and what an anchor costs.']])}
-${note('info','The server is read-only. No tool signs, spends, anchors or unlocks your private key. Publishing stays with <code>git push</code> and <code>qpo anchor</code>.')}`],
+${note('info','The server is read-only. No tool signs, spends, anchors or unlocks your private key. Publishing stays with <code>git push</code> and <code>qpo anchor</code>.')}
+<p><strong>Instructions for agents:</strong> <a href="skills.md" target="_blank" rel="noopener">skills.md</a> is a single page an agent can read to learn the commands, the tools and the safety rules: never touch the private key, and ask before publishing or spending. Point your agent at it, or save it as a skill.</p>`],
 ['signin','Sign in',()=>`<p>Signing in is optional and only identifies your key to this site; it does not publish anything. <a href="#login">Open sign-in</a>, download the challenge, then:</p>
 ${terminal('t-login','qpo login-sign /path/to/qpository-login.json','sign in')}
 <p>Paste the output back into the page. It is a public proof; never paste a wallet file or private key.</p>`]]],

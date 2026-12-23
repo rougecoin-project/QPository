@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, rm, chmod } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve, join, delimiter } from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { nodeFixture } from './fixture.mjs';
+const cli=resolve('bin/qpo.mjs'),helper=resolve('bin/git-remote-qpo.mjs'),server=resolve('bin/qpo-mcp.mjs');
+test('MCP server exposes read-only verify, status, log and balance tools',async(t)=>{
+  const dir=await mkdtemp(join(tmpdir(),'qpo-mcp-')),fixture=nodeFixture(); fixture.server.listen(0,'127.0.0.1'); await once(fixture.server,'listening');
+  const bin=join(dir,'bin'); await mkdir(bin); await writeFile(join(bin,'git-remote-rouge'),`#!/bin/sh\nexec "${process.execPath.replaceAll('\\','/')}" "${helper.replaceAll('\\','/')}" "$@"\n`); await chmod(join(bin,'git-remote-rouge'),0o755);
+  const base={...process.env}; delete base.QPO_PASSPHRASE;
+  const env={...base,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',PATH:`${bin}${delimiter}${process.env.PATH}`,QPO_HOME:join(dir,'owner'),QPO_API:`http://127.0.0.1:${fixture.server.address().port}/api`,QPO_CHAIN_ID:'qpo-test-chain',QPO_STORAGE:join(dir,'cas'),QPO_CONFIRM_TIMEOUT_MS:'2000'};
+  const run=async(command,args,cwd,extra={})=>{ const child=spawn(command,args,{cwd,windowsHide:true,env:{...env,...extra},stdio:['ignore','pipe','pipe']}); let out='',err=''; child.stdout.on('data',b=>out+=b); child.stderr.on('data',b=>err+=b); const [code]=await once(child,'close'); assert.equal(code,0,err); return out+err; };
+  const git=(args,cwd,extra)=>run('git',args,cwd,extra),qpo=(args,cwd,extra)=>run(process.execPath,[cli,...args],cwd,extra);
+  const repo=join(dir,'demo'); await git(['init','-b','main',repo],dir); for(const [k,v] of [['user.name','QPo Test'],['user.email','qpo@example.test'],['core.autocrlf','false']]) await git(['config',k,v],repo);
+  const commit=async n=>{ await writeFile(join(repo,'file.txt'),`${n}\n`); await git(['add','.'],repo); await git(['commit','-m',`commit ${n}`],repo); };
+  await commit(1); await git(['remote','add','origin','rouge://test/demo'],repo); await git(['push','origin','main'],repo);
+  await commit(2); await git(['push','origin','main'],repo); await qpo(['anchor'],repo);
+  // Protect the key with a passphrase the server never receives: no tool may need it.
+  await qpo(['protect'],repo,{QPO_PASSPHRASE:'agent cannot know'});
+  const child=spawn(process.execPath,[server],{cwd:dir,env,stdio:['pipe','pipe','pipe']}),lines=createInterface({input:child.stdout}),waiting=new Map(); let next=1,stderr=''; child.stderr.on('data',b=>stderr+=b);
+  lines.on('line',l=>{ const m=JSON.parse(l); waiting.get(m.id)?.(m); waiting.delete(m.id); });
+  t.after(async()=>{ child.stdin.end(); await once(child,'close'); fixture.server.closeAllConnections(); await new Promise(r=>fixture.server.close(r)); await rm(dir,{recursive:true,force:true}); });
+  const rpc=(method,params)=>new Promise(done=>{ const id=next++; waiting.set(id,done); child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n'); });
+  const call=async(name,args={})=>(await rpc('tools/call',{name,arguments:args})).result;
+  const init=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'test',version:'1'}});
+  assert.equal(init.result.protocolVersion,'2025-03-26'); assert.equal(init.result.serverInfo.name,'qpository'); assert.deepEqual(init.result.capabilities,{tools:{}});
+  assert.equal((await rpc('initialize',{protocolVersion:'1999-01-01'})).result.protocolVersion,'2025-06-18');
+  child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
+  const listed=(await rpc('tools/list')).result.tools; assert.deepEqual(listed.map(x=>x.name),['qpository_verify','qpository_status','qpository_log','qpository_balance']);
+  for(const tool of listed) { assert.equal(tool.annotations.readOnlyHint,true); assert.equal(tool.inputSchema.type,'object'); assert.equal(tool.run,undefined); }
+  const submitted=fixture.requests.length;
+  let r=await call('qpository_verify',{path:repo}); assert.equal(r.isError,false,r.content[0].text); assert.equal(r.structuredContent.verified,true); assert.equal(r.structuredContent.signedPushesAnchoredThrough,2); assert.deepEqual(JSON.parse(r.content[0].text),r.structuredContent);
+  r=await call('qpository_status',{path:repo}); assert.equal(r.structuredContent.uri,'rouge://test/demo'); assert.equal(r.structuredContent.keyProtection,'passphrase');
+  await commit(3); await git(['push','origin','main'],repo,{QPO_PASSPHRASE:'agent cannot know'});
+  r=await call('qpository_log',{path:repo}); const l=r.structuredContent; assert.equal(r.isError,false,r.content[0].text);
+  assert.equal(l.totalPushes,3); assert.equal(l.unanchoredPushes,1); assert.deepEqual(l.pushes.map(p=>p.sequence),[3,2,1]); assert.equal(l.pushes[0].anchoredBy,null); assert.equal(l.pushes[1].anchoredBy,l.anchors[0].proof); assert.equal(l.pushes[2].anchoredBy,l.anchors[0].proof); assert.equal(l.anchors[0].coversPushesThrough,2); assert.equal(l.pushes[0].refs[0].name,'refs/heads/main');
+  assert.deepEqual((await call('qpository_log',{path:repo,limit:1})).structuredContent.pushes.map(p=>p.sequence),[3]);
+  r=await call('qpository_balance'); assert.equal(r.structuredContent.unit,'XRGE'); assert.equal(typeof r.structuredContent.balance,'number'); assert.equal(r.structuredContent.publicKey,(await call('qpository_status',{path:repo})).structuredContent.publicKey);
+  // HEAD moved past the anchored commit, so verification must now fail as a tool error, not a protocol error.
+  r=await call('qpository_verify',{path:repo}); assert.equal(r.isError,true); assert.match(r.content[0].text,/Local Git HEAD does not match proven HEAD/);
+  r=await call('qpository_status',{path:dir}); assert.equal(r.isError,true);
+  assert.equal((await rpc('tools/call',{name:'qpository_anchor',arguments:{}})).error.code,-32602);
+  assert.equal((await rpc('tools/call',{name:'qpository_log',arguments:{path:repo,passphrase:'x'}})).error.code,-32602);
+  assert.equal((await rpc('resources/list')).error.code,-32601); assert.deepEqual((await rpc('ping')).result,{});
+  assert.equal(fixture.requests.length,submitted,'the server never submits a transaction'); assert.equal(stderr,'');
+  const key=JSON.parse(await readFile(join(env.QPO_HOME,'identity.json'),'utf8')); assert.ok(key.encrypted && !key.privateKey);
+});

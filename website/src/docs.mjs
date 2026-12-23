@@ -50,6 +50,11 @@ ${terminal('t-site','qpo anchor --web /absolute/path/QPository/website/dist\nnpm
 ${terminal('t-storage',"export QPO_STORAGE_DIR=/srv/qpository-storage\nexport QPO_STORAGE_TOKEN=<a long random write token>\nqpo-storage",'storage server')}
 <ol><li>It listens on <code>127.0.0.1:8787</code>. Put an HTTPS reverse proxy in front of it.</li><li>Publishers set <code>QPO_STORAGE</code> to that address and <code>QPO_STORAGE_TOKEN</code> to the token. Readers only need the address.</li><li>Keep the disk backed up. Objects are capped at 128 MiB and there is no total quota.</li></ol>
 <p>Storage never needs anyone’s private key, and it cannot forge content: readers check every hash and signature. It can go offline or withhold data, so choose a host you can rely on.</p>`],
+['agents','Use with AI agents',()=>`<p><code>qpo-mcp</code> is a <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener noreferrer">Model Context Protocol</a> server. It lets an AI agent check a repository before relying on it. It is installed with the CLI.</p>
+${terminal('t-mcp','claude mcp add qpository -- qpo-mcp','add to Claude Code')}
+<p>Other MCP clients take the command <code>qpo-mcp</code> in their server configuration.</p>
+${table(['Tool','What the agent gets'],[['<code>qpository_verify</code>','The three provenance checks for a repository, or why they failed.'],['<code>qpository_status</code>','Address, owner key, last record, storage, network and key protection.'],['<code>qpository_log</code>','Signed pushes, newest first, and which RougeChain record covers each.'],['<code>qpository_balance</code>','The local identity’s XRGE balance and what an anchor costs.']])}
+${note('info','The server is read-only. No tool signs, spends, anchors or unlocks your private key. Publishing stays with <code>git push</code> and <code>qpo anchor</code>.')}`],
 ['signin','Sign in',()=>`<p>Signing in is optional and only identifies your key to this site; it does not publish anything. <a href="#login">Open sign-in</a>, download the challenge, then:</p>
 ${terminal('t-login','qpo login-sign /path/to/qpository-login.json','sign in')}
 <p>Paste the output back into the page. It is a public proof; never paste a wallet file or private key.</p>`]]],
@@ -66,7 +71,8 @@ ${terminal('t-login','qpo login-sign /path/to/qpository-login.json','sign in')}
 ['<code>qpo push [--web &lt;dist&gt;]</code>','One step: anchor the checked-out commit.'],
 ['<code>qpo web-export &lt;dist&gt;</code>','Export the proven state for the website.'],
 ['<code>qpo login-sign &lt;file&gt;</code>','Sign a website sign-in challenge.'],
-['<code>qpo-storage</code>','Run a storage server.']])],
+['<code>qpo-storage</code>','Run a storage server.'],
+['<code>qpo-mcp</code>','Run the read-only MCP server for AI agents.']])],
 ['settings','Settings',()=>`<p>Set these as environment variables: <code>export NAME=value</code> in a shell, <code>$env:NAME = 'value'</code> in PowerShell.</p>${table(['Variable','Purpose'],[
 ['<code>QPO_STORAGE</code>','Storage folder or HTTPS address. Default: a folder inside <code>~/.qpository</code>.'],
 ['<code>QPO_STORAGE_TOKEN</code>','Write token for HTTPS storage.'],

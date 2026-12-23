@@ -178,6 +178,25 @@ export async function verify(cwd=process.cwd()) {
   await storage.get(m.bundle_cid); const pushes=m.version===2 ? (await anchoredPush(storage,m,cfg.publicKey)).sequence : null;
   return {head:m.head,root:m.root,proof:latest.proof,fingerprint:fingerprint(cfg.publicKey),pushes};
 }
+// Read-only view of the signed push log and the RougeChain records that cover it, newest push first.
+export async function log(cwd=process.cwd(),limit=50) {
+  check(Number.isSafeInteger(limit) && limit>=1 && limit<=1000,'limit must be between 1 and 1000');
+  const ctx=await context(cwd),{cfg,s,storage}=ctx,records=await history(ctx),anchors=[];
+  const p=await latestPush(s,storage,cfg.publicKey,cfg.repositoryId,cfg.owner,cfg.repository,cfg.chainId);
+  for(const x of records) { const m=x.envelope.manifest; anchors.push({record:m.sequence,proof:x.proof,head:m.head,timestamp:m.timestamp,coversPushesThrough:m.version===2 ? (await anchoredPush(storage,m,cfg.publicKey)).sequence : null}); }
+  const pushes=[]; let at=p?.cid,m=p?.manifest;
+  while(m && pushes.length<limit) {
+    const by=anchors.find(x=>x.coversPushesThrough>=m.sequence);
+    pushes.push({sequence:m.sequence,cid:at,timestamp:m.timestamp,defaultBranch:m.head,refs:m.refs,anchoredBy:by ? by.proof : null});
+    if(!m.previous) break; at=m.previous; m=(await p.load(at)).manifest;
+  }
+  return {uri:`rouge://${cfg.owner}/${cfg.repository}`,fingerprint:fingerprint(cfg.publicKey),chainId:cfg.chainId,totalPushes:p ? p.manifest.sequence : 0,unanchoredPushes:p ? p.manifest.sequence-Math.max(0,...anchors.map(x=>x.coversPushesThrough || 0)) : 0,pushes,anchors};
+}
+// Balance of the local identity. Needs only the public key, so it never asks for a passphrase.
+export async function balance() {
+  const s=settings(),w=await readJson(keyPath(s)).catch(e=>{ if(e.code==='ENOENT') throw new Error('No local identity yet; qpo init or the first git push creates one'); throw e; });
+  keyHex(w.publicKey); return {fingerprint:fingerprint(w.publicKey),publicKey:w.publicKey,chainId:s.chainId,balance:await new Chain(s.api,s.chainId).balance(w.publicKey),firstAnchorCost:FIRST_PUSH_COST,laterAnchorCost:5,unit:'XRGE'};
+}
 export async function status(cwd=process.cwd()) {
   const {r,cfg,s}=await context(cwd),key=await readJson(keyPath(s)).catch(()=>null);
   return {keyProtection:!key ? 'no local signing key' : key.publicKey!==cfg.publicKey ? 'local key belongs to another identity' : key.encrypted ? 'passphrase' : 'none (run qpo protect)',uri:`rouge://${cfg.owner}/${cfg.repository}`,head:head(r.root),sequence:cfg.sequence,proof:cfg.proof,publicKey:cfg.publicKey,fingerprint:fingerprint(cfg.publicKey),storage:cfg.storage,api:cfg.api,chainId:cfg.chainId,scope:'Committed reachable Git objects; untracked files excluded'};

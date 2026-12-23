@@ -124,6 +124,29 @@ qpo unprotect    # store it unencrypted again
 - **Windows.** `git push` cannot prompt there yet, so set `QPO_PASSPHRASE` for that command. `qpo` commands run in a terminal prompt normally.
 - **What it does not cover.** The key is decrypted in memory while a command signs. Earlier unencrypted copies and backups of the file are not rewritten. This is file encryption, not a hardware key.
 
+## AI agents (MCP)
+
+`qpo-mcp` is a Model Context Protocol server (stdio) that lets an AI agent inspect QPository repositories. It is read-only: no tool signs, spends, anchors or unlocks the private key.
+
+```sh
+claude mcp add qpository -- qpo-mcp
+```
+
+Other clients take the same command in their MCP configuration:
+
+```json
+{ "mcpServers": { "qpository": { "command": "qpo-mcp" } } }
+```
+
+| Tool | What it returns |
+| --- | --- |
+| `qpository_verify` | The three provenance checks for a repository path, or the reason they failed |
+| `qpository_status` | The repository's address, owner key, last record, storage, network and key protection |
+| `qpository_log` | Signed pushes, newest first, and which RougeChain record covers each |
+| `qpository_balance` | The local identity's XRGE balance and what an anchor costs |
+
+The server uses the same `QPO_*` settings as the CLI, taken from its environment. Tools take the repository as an absolute `path`. Publishing stays with `git push` and `qpo anchor`.
+
 ## Scope and failures
 
 Proven content is the committed HEAD and all reachable history, including modes, trees and blobs. Untracked files, ignored files, other refs, Git configuration and hooks are not published. Dirty tracked files/index, hidden tracked changes, shallow/partial repositories, submodules and Git LFS are unsupported and rejected. No automatic submodule fetching or external global Git filters are used during clone. Git object serialization is independent of worktree line endings.

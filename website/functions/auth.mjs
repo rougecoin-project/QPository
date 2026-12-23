@@ -4,7 +4,7 @@ import {ml_dsa65} from '@noble/post-quantum/ml-dsa.js';
 const random=()=>randomBytes(32).toString('hex'),hash=x=>createHash('sha256').update(x).digest('hex');
 const cookie=(name,value,age)=>`${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
 export default async function(req){
- const store=getStore({name:'qpository-auth-v1',consistency:'strong'}),url=new URL(req.url),origin=process.env.URL||'https://qpository.netlify.app';
+ const store=getStore({name:'qpository-auth-v1',consistency:'strong'}),url=new URL(req.url),origin=process.env.URL||'https://qpository.io';
  const cookies=Object.fromEntries((req.headers.get('cookie')||'').split(';').map(x=>x.trim().split('=')));
  const reply=(data,status=200,extra={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...extra}});
  try{

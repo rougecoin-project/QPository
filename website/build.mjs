@@ -2,7 +2,7 @@ import { build } from 'esbuild';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { docsPage, sections } from './src/docs.mjs';
 // The public address of the site. Canonical links, the sitemap and social previews all use it.
-const SITE='https://qpository.netlify.app';
+const SITE='https://qpository.io';
 await build({entryPoints:{app:'src/app.mjs',static:'src/static.mjs'},bundle:true,format:'esm',platform:'browser',outdir:'dist',minify:true,sourcemap:false});
 // Prerender the docs as a real page so search engines and link previews can read them without running scripts.
 const shell=await readFile('dist/index.html','utf8'),swap=(text,pattern,value)=>{ if(!pattern.test(text)) throw new Error(`Site shell changed: ${pattern}`); return text.replace(pattern,()=>value); };

@@ -5,4 +5,4 @@ Disallow: /heads/
 Disallow: /bundles/
 Disallow: /.netlify/
 
-Sitemap: https://qpository.netlify.app/sitemap.xml
+Sitemap: https://qpository.io/sitemap.xml
